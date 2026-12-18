@@ -168,3 +168,25 @@ fn doppler_prints_signed_shift() {
     assert!(stdout.contains("shift"));
     assert!(stdout.contains("Hz"));
 }
+
+#[test]
+fn passes_only_filters_by_name() {
+    let path = write_temp("only.tle", ISS);
+    let out = Command::new(BIN)
+        .args([
+            "passes",
+            path.to_str().unwrap(),
+            "--station",
+            "59.33,18.07,30",
+            "--start",
+            "2008-09-21 12:00:00",
+            "--hours",
+            "24",
+            "--only",
+            "no-such-satellite",
+        ])
+        .output()
+        .expect("run binary");
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).trim().is_empty());
+}

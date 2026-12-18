@@ -50,6 +50,9 @@ enum Command {
         /// Minimum elevation in degrees.
         #[arg(long, default_value_t = 0.0)]
         min_elevation: f64,
+        /// Only satellites whose name contains this text, ignoring case.
+        #[arg(long)]
+        only: Option<String>,
     },
     /// Print the Doppler shift of each satellite's passes at a given frequency.
     Doppler {
@@ -89,8 +92,8 @@ fn main() -> ExitCode {
         Command::Doppler { path, station, freq_mhz, start, hours, every } => {
             run_doppler(&path, &station, freq_mhz, start.as_deref(), hours, every)
         }
-        Command::Passes { path, station, start, hours, step, min_elevation } => {
-            run_passes(&path, &station, start.as_deref(), hours, step, min_elevation)
+        Command::Passes { path, station, start, hours, step, min_elevation, only } => {
+            run_passes(&path, &station, start.as_deref(), hours, step, min_elevation, only.as_deref())
         }
         Command::Position { path, minutes } => run_position(&path, minutes),
     }
@@ -211,6 +214,7 @@ fn run_passes(
     hours: f64,
     step: i64,
     min_elevation: f64,
+    only: Option<&str>,
 ) -> ExitCode {
     let station = match station::parse(station_text) {
         Ok(s) => s,
@@ -255,6 +259,7 @@ fn run_passes(
         }
     };
 
+    let wanted = only.map(str::to_lowercase);
     let mut failed = false;
     for result in tle::parse_file(&text) {
         let t = match result {
@@ -265,6 +270,11 @@ fn run_passes(
                 continue;
             }
         };
+        if let Some(w) = &wanted {
+            if !t.name.to_lowercase().contains(w) {
+                continue;
+            }
+        }
         let sat = match pass::Satellite::new(&t.name, &t.line1, &t.line2) {
             Ok(s) => s,
             Err(e) => {
