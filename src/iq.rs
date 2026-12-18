@@ -56,6 +56,60 @@ pub fn read_u8(bytes: &[u8]) -> Result<Vec<Complex>, String> {
         .collect())
 }
 
+/// Sample layouts that `for_each_block` understands.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Format {
+    Cf32,
+    U8,
+}
+
+impl Format {
+    pub fn parse(text: &str) -> Result<Format, String> {
+        match text {
+            "cf32" => Ok(Format::Cf32),
+            "u8" => Ok(Format::U8),
+            other => Err(format!("unknown format {other}, use cf32 or u8")),
+        }
+    }
+
+    fn bytes_per_sample(self) -> usize {
+        match self {
+            Format::Cf32 => 8,
+            Format::U8 => 2,
+        }
+    }
+}
+
+/// Reads `block` samples at a time from `reader` and calls `visit` with each
+/// full block, so memory use stays at one block however long the recording.
+/// A final partial block is dropped. Returns the number of blocks visited.
+pub fn for_each_block<R: std::io::Read>(
+    mut reader: R,
+    format: Format,
+    block: usize,
+    mut visit: impl FnMut(usize, &[Complex]) -> Result<(), String>,
+) -> Result<usize, String> {
+    if block == 0 {
+        return Err("block size must be positive".to_string());
+    }
+    let mut buf = vec![0u8; block * format.bytes_per_sample()];
+    let mut index = 0usize;
+    loop {
+        match reader.read_exact(&mut buf) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(e) => return Err(format!("read failed: {e}")),
+        }
+        let samples = match format {
+            Format::Cf32 => read_cf32(&buf)?,
+            Format::U8 => read_u8(&buf)?,
+        };
+        visit(index, &samples)?;
+        index += 1;
+    }
+    Ok(index)
+}
+
 /// In-place iterative radix-2 FFT. `data.len()` must be a power of two.
 pub fn fft(data: &mut [Complex]) -> Result<(), String> {
     let n = data.len();
@@ -182,6 +236,32 @@ mod tests {
         assert!((samples[0].re + 1.0).abs() < 1e-9);
         assert!((samples[0].im - 1.0).abs() < 1e-2);
         assert!(samples[1].re.abs() < 1e-2 && samples[1].im.abs() < 1e-2);
+    }
+
+    #[test]
+    fn streams_blocks_and_drops_partial_tail() {
+        let rate = 48_000.0;
+        let mut bytes = Vec::new();
+        for i in 0..(4096 * 2 + 100) {
+            let phase = 2.0 * PI * 1234.5 * i as f64 / rate;
+            bytes.extend_from_slice(&(phase.cos() as f32).to_le_bytes());
+            bytes.extend_from_slice(&(phase.sin() as f32).to_le_bytes());
+        }
+        let mut freqs = Vec::new();
+        let blocks = for_each_block(&bytes[..], Format::Cf32, 4096, |_, samples| {
+            freqs.push(peak_frequency_hz(samples, rate)?);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(blocks, 2);
+        assert_eq!(freqs.len(), 2);
+        assert!(freqs.iter().all(|f| (f - 1230.5).abs() < 1.0));
+    }
+
+    #[test]
+    fn rejects_unknown_format_name() {
+        assert!(Format::parse("wav").is_err());
+        assert_eq!(Format::parse("u8").unwrap(), Format::U8);
     }
 
     #[test]

@@ -460,38 +460,34 @@ fn run_iq(path: &str, rate: f64, block: usize, format: &str) -> ExitCode {
         eprintln!("nodeorbit: --block must be a power of two");
         return ExitCode::FAILURE;
     }
-    let bytes = match fs::read(path) {
-        Ok(b) => b,
+    let format = match iq::Format::parse(format) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("nodeorbit: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let file = match fs::File::open(path) {
+        Ok(f) => f,
         Err(e) => {
             eprintln!("nodeorbit: cannot read {path}: {e}");
             return ExitCode::FAILURE;
         }
     };
-    let decoded = match format {
-        "cf32" => iq::read_cf32(&bytes),
-        "u8" => iq::read_u8(&bytes),
-        other => Err(format!("unknown format {other}, use cf32 or u8")),
-    };
-    let samples = match decoded {
-        Ok(s) => s,
+    let result = iq::for_each_block(std::io::BufReader::new(file), format, block, |index, samples| {
+        let f = iq::peak_frequency_hz(samples, rate)?;
+        println!("block {index:6}  peak {f:+12.1} Hz");
+        Ok(())
+    });
+    match result {
+        Ok(_) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("nodeorbit: {path}: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
-    for (index, chunk) in samples.chunks_exact(block).enumerate() {
-        match iq::peak_frequency_hz(chunk, rate) {
-            Ok(f) => println!("block {index:6}  peak {f:+12.1} Hz"),
-            Err(e) => {
-                eprintln!("nodeorbit: {e}");
-                return ExitCode::FAILURE;
-            }
+            ExitCode::FAILURE
         }
     }
-    ExitCode::SUCCESS
 }
 
-/// Adds `hours` to `start`, refusing windows that overflow the calendar.
 fn window_end(start: sgp4::chrono::NaiveDateTime, hours: f64) -> Result<sgp4::chrono::NaiveDateTime, String> {
     if !hours.is_finite() || hours <= 0.0 {
         return Err("--hours must be a positive number".to_string());
