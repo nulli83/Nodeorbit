@@ -23,7 +23,14 @@ Planning. See PLAN.md for the one-year schedule.
     cargo test
     ./target/release/nodeorbit tle path/to/elements.tle
 
-The `tle` command lists satellites in an element file and checks each line. Receiver and capture code come later.
+Commands:
+
+    nodeorbit tle FILE [--summary]              list and check element sets
+    nodeorbit station LAT,LON,ALT_M             print a station position
+    nodeorbit position FILE [--minutes N]       satellite positions in km
+    nodeorbit passes FILE --station LAT,LON,ALT_M [--start "YYYY-MM-DD HH:MM:SS"] [--hours 24] [--step 30] [--min-elevation 0]
+
+Passes are sampled every 30 seconds by default, so rise and set times are accurate to that step. Predictions far from the element epoch get less accurate. Receiver and capture code come later.
 
 ## License
 
