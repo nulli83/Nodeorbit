@@ -41,6 +41,19 @@ pub fn read_cf32(bytes: &[u8]) -> Result<Vec<Complex>, String> {
         .collect())
 }
 
+/// Reads interleaved unsigned 8-bit IQ pairs, the layout `rtl_sdr` writes.
+/// Each byte is centred on 127.5 and scaled to roughly -1.0 to 1.0.
+pub fn read_u8(bytes: &[u8]) -> Result<Vec<Complex>, String> {
+    if !bytes.len().is_multiple_of(2) {
+        return Err("file length is not a multiple of 2 bytes".to_string());
+    }
+    let scale = |b: u8| (f64::from(b) - 127.5) / 127.5;
+    Ok(bytes
+        .chunks_exact(2)
+        .map(|c| Complex { re: scale(c[0]), im: scale(c[1]) })
+        .collect())
+}
+
 /// In-place iterative radix-2 FFT. `data.len()` must be a power of two.
 pub fn fft(data: &mut [Complex]) -> Result<(), String> {
     let n = data.len();
@@ -159,6 +172,19 @@ mod tests {
         bytes.extend_from_slice(&(-2.0f32).to_le_bytes());
         let samples = read_cf32(&bytes).unwrap();
         assert_eq!(samples, vec![Complex { re: 1.0, im: -2.0 }]);
+    }
+
+    #[test]
+    fn reads_u8_pairs_centred_on_zero() {
+        let samples = read_u8(&[0, 255, 128, 128]).unwrap();
+        assert!((samples[0].re + 1.0).abs() < 1e-9);
+        assert!((samples[0].im - 1.0).abs() < 1e-2);
+        assert!(samples[1].re.abs() < 1e-2 && samples[1].im.abs() < 1e-2);
+    }
+
+    #[test]
+    fn rejects_odd_length_u8() {
+        assert!(read_u8(&[0u8; 3]).is_err());
     }
 
     #[test]

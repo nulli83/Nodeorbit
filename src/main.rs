@@ -85,6 +85,9 @@ enum Command {
         /// Samples per block. Must be a power of two.
         #[arg(long, default_value_t = 4096)]
         block: usize,
+        /// Sample format: cf32 (float pairs) or u8 (rtl_sdr unsigned bytes).
+        #[arg(long, default_value = "cf32")]
+        format: String,
     },
     /// Print each satellite's position in km, a given number of minutes after its epoch.
     Position {
@@ -101,7 +104,7 @@ fn main() -> ExitCode {
     match cli.command {
         Command::Tle { path, summary } => run_tle(&path, summary),
         Command::Station { location } => run_station(&location),
-        Command::Iq { path, rate, block } => run_iq(&path, rate, block),
+        Command::Iq { path, rate, block, format } => run_iq(&path, rate, block, &format),
         Command::Doppler { path, station, freq_mhz, start, hours, every } => {
             run_doppler(&path, &station, freq_mhz, start.as_deref(), hours, every)
         }
@@ -439,7 +442,7 @@ fn resolve_start(text: Option<&str>) -> Result<sgp4::chrono::NaiveDateTime, Stri
     }
 }
 
-fn run_iq(path: &str, rate: f64, block: usize) -> ExitCode {
+fn run_iq(path: &str, rate: f64, block: usize, format: &str) -> ExitCode {
     if rate.is_nan() || rate <= 0.0 {
         eprintln!("nodeorbit: --rate must be positive");
         return ExitCode::FAILURE;
@@ -455,7 +458,12 @@ fn run_iq(path: &str, rate: f64, block: usize) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let samples = match iq::read_cf32(&bytes) {
+    let decoded = match format {
+        "cf32" => iq::read_cf32(&bytes),
+        "u8" => iq::read_u8(&bytes),
+        other => Err(format!("unknown format {other}, use cf32 or u8")),
+    };
+    let samples = match decoded {
         Ok(s) => s,
         Err(e) => {
             eprintln!("nodeorbit: {path}: {e}");
