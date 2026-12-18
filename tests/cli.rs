@@ -1,0 +1,73 @@
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+const BIN: &str = env!("CARGO_BIN_EXE_nodeorbit");
+
+const ISS: &str = "ISS (ZARYA)
+1 25544U 98067A   08264.51782528 -.00002182  00000-0 -11606-4 0  2927
+2 25544  51.6416 247.4627 0006703 130.5360 325.0288 15.72125391563537
+";
+
+fn write_temp(name: &str, contents: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join("nodeorbit-tests");
+    fs::create_dir_all(&dir).expect("create temp dir");
+    let path = dir.join(name);
+    fs::write(&path, contents).expect("write temp file");
+    path
+}
+
+#[test]
+fn tle_valid_file_exits_zero() {
+    let path = write_temp("valid.tle", ISS);
+    let out = Command::new(BIN)
+        .args(["tle", path.to_str().unwrap()])
+        .output()
+        .expect("run binary");
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("ISS (ZARYA)"));
+    assert!(stdout.contains("valid: 1  invalid: 0"));
+}
+
+#[test]
+fn tle_summary_prints_only_counts() {
+    let path = write_temp("summary.tle", ISS);
+    let out = Command::new(BIN)
+        .args(["tle", "--summary", path.to_str().unwrap()])
+        .output()
+        .expect("run binary");
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(stdout.trim(), "valid: 1  invalid: 0");
+}
+
+#[test]
+fn tle_bad_checksum_exits_nonzero() {
+    let bad = ISS.replace("2927", "2928");
+    let path = write_temp("bad.tle", &bad);
+    let out = Command::new(BIN)
+        .args(["tle", path.to_str().unwrap()])
+        .output()
+        .expect("run binary");
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("checksum mismatch"));
+}
+
+#[test]
+fn tle_missing_file_exits_nonzero() {
+    let out = Command::new(BIN)
+        .args(["tle", "/nonexistent/nodeorbit-missing.tle"])
+        .output()
+        .expect("run binary");
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("cannot read"));
+}
+
+#[test]
+fn no_arguments_shows_usage_and_fails() {
+    let out = Command::new(BIN).output().expect("run binary");
+    assert!(!out.status.success());
+}
