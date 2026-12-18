@@ -33,6 +33,13 @@ Commands:
 
 Passes are sampled every 30 seconds by default. Rise and set times are then refined to about one second. `tools/check_skyfield.py` compares the results with an independent calculation (needs `pip install skyfield`). Predictions far from the element epoch get less accurate. Receiver and capture code come later.
 
+## Validation
+
+Checked against skyfield on the ISS, 18 Dec 2026, station 59.33,18.07,30 m, elevation 10 degrees:
+
+- Rise and set times agree to within about one second on all six events.
+- Range rate agrees to about 0.02 km/s. At 145.8 MHz that is roughly 10 Hz of Doppler shift. The gap is probably a frame difference between the two libraries, but that is not confirmed.
+
 ## License
 
 To be decided before the first release. Hardware: CERN-OHL-S. Software: GPL-3.0.
