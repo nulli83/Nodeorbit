@@ -71,3 +71,16 @@ fn no_arguments_shows_usage_and_fails() {
     let out = Command::new(BIN).output().expect("run binary");
     assert!(!out.status.success());
 }
+
+#[test]
+fn position_prints_altitude_for_iss() {
+    let path = write_temp("position.tle", ISS);
+    let out = Command::new(BIN)
+        .args(["position", path.to_str().unwrap(), "--minutes", "0"])
+        .output()
+        .expect("run binary");
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("ISS (ZARYA)"));
+    assert!(stdout.contains("km"));
+}

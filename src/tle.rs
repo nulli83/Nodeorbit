@@ -9,6 +9,8 @@ pub struct Tle {
     pub inclination_deg: f64,
     pub eccentricity: f64,
     pub mean_motion_rev_day: f64,
+    pub line1: String,
+    pub line2: String,
 }
 
 #[derive(Debug, PartialEq)]
@@ -98,6 +100,8 @@ pub fn parse(name: &str, line1: &str, line2: &str) -> Result<Tle, TleError> {
         inclination_deg,
         eccentricity,
         mean_motion_rev_day,
+        line1: line1.to_string(),
+        line2: line2.to_string(),
     })
 }
 

@@ -1,8 +1,11 @@
+mod orbit;
 mod tle;
 
 use clap::{Parser, Subcommand};
 use std::fs;
 use std::process::ExitCode;
+
+const EARTH_RADIUS_KM: f64 = 6371.0;
 
 #[derive(Parser)]
 #[command(name = "nodeorbit", version, about = "Ground station network tools")]
@@ -21,12 +24,21 @@ enum Command {
         #[arg(long)]
         summary: bool,
     },
+    /// Print each satellite's position in km, a given number of minutes after its epoch.
+    Position {
+        /// Path to a file with two-line or three-line element sets.
+        path: String,
+        /// Minutes after the element epoch.
+        #[arg(long, default_value_t = 0.0)]
+        minutes: f64,
+    },
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Command::Tle { path, summary } => run_tle(&path, summary),
+        Command::Position { path, minutes } => run_position(&path, minutes),
     }
 }
 
@@ -71,6 +83,50 @@ fn run_tle(path: &str, summary: bool) -> ExitCode {
     println!("valid: {ok}  invalid: {bad}");
 
     if bad > 0 {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn run_position(path: &str, minutes: f64) -> ExitCode {
+    let text = match fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("nodeorbit: cannot read {path}: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let mut failed = false;
+    for result in tle::parse_file(&text) {
+        match result {
+            Ok(t) => match orbit::position_km(&t.name, &t.line1, &t.line2, minutes) {
+                Ok(pos) => {
+                    let r = orbit::radius_km(pos);
+                    println!(
+                        "{:>6}  {:<24}  x {:10.1}  y {:10.1}  z {:10.1}  alt {:8.1} km",
+                        t.catalog,
+                        if t.name.is_empty() { "-" } else { &t.name },
+                        pos[0],
+                        pos[1],
+                        pos[2],
+                        r - EARTH_RADIUS_KM,
+                    );
+                }
+                Err(e) => {
+                    failed = true;
+                    eprintln!("error: {}: {e}", t.name);
+                }
+            },
+            Err(e) => {
+                failed = true;
+                eprintln!("error: {e}");
+            }
+        }
+    }
+
+    if failed {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
