@@ -13,7 +13,7 @@ Planning. See PLAN.md for the one-year schedule.
 ## Layout (planned)
 
     hw/        receiver and antenna designs, BOM, build notes
-    sw/        capture, decode, and upload daemon (C and Python)
+    sw/        capture, decode, and upload daemon (Rust)
     net/       ingest server, station registry, pass database
     docs/      build guides and protocol notes
 

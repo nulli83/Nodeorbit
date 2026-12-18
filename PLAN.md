@@ -11,8 +11,8 @@ One year. Each month ends with something that runs or can be checked.
 
 ## Months 3-4: Capture and decode software
 
-- Capture daemon in C: tune, record IQ, timestamp to GPS or NTP.
-- Python decoder for the first protocol.
+- Capture daemon in Rust: tune, record IQ, timestamp to GPS or NTP.
+- Rust decoder for the first protocol.
 - Pass predictor from published TLEs (SGP4).
 - Done when: the daemon records a full pass unattended and the decoder outputs the telemetry frames.
 
