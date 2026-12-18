@@ -85,8 +85,36 @@ pub fn look(station: &Station, sat_ecef: [f64; 3]) -> Look {
     }
 }
 
-/// Finds passes above `min_elevation_deg` between `start` and `end`, sampled
-/// every `step_seconds`. Rise and set times are accurate to one step.
+/// Elevation of the satellite at `t` relative to `min_elevation_deg`.
+fn above(sat: &Satellite, station: &Station, t: NaiveDateTime, min_elevation_deg: f64) -> Result<(bool, f64), String> {
+    let look = look(station, sat.ecef_km(t)?);
+    Ok((look.elevation_deg >= min_elevation_deg, look.elevation_deg))
+}
+
+/// Narrows the moment of a rise or set between `lo` and `hi` down to about one
+/// second. `lo` and `hi` must disagree on visibility.
+fn refine(
+    sat: &Satellite,
+    station: &Station,
+    mut lo: NaiveDateTime,
+    mut hi: NaiveDateTime,
+    min_elevation_deg: f64,
+) -> Result<NaiveDateTime, String> {
+    let lo_visible = above(sat, station, lo, min_elevation_deg)?.0;
+    while (hi - lo) > Duration::seconds(1) {
+        let mid = lo + (hi - lo) / 2;
+        if above(sat, station, mid, min_elevation_deg)?.0 == lo_visible {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    Ok(if lo_visible { lo } else { hi })
+}
+
+/// Finds passes above `min_elevation_deg` between `start` and `end`. The
+/// window is sampled every `step_seconds`, and each rise and set is then
+/// refined to about one second. The peak is the highest sampled point.
 pub fn find_passes(
     sat: &Satellite,
     station: &Station,
@@ -99,35 +127,42 @@ pub fn find_passes(
         return Err("step must be positive".to_string());
     }
     let step = Duration::seconds(step_seconds);
-    let mut passes = Vec::new();
+    let mut passes: Vec<Pass> = Vec::new();
     let mut current: Option<Pass> = None;
 
-    let mut t = start;
-    while t <= end {
-        let look = look(station, sat.ecef_km(t)?);
-        let visible = look.elevation_deg >= min_elevation_deg;
+    let mut prev = start;
+    let (mut prev_visible, _) = above(sat, station, start, min_elevation_deg)?;
+    if prev_visible {
+        current = Some(Pass { rise: start, set: start, max_elevation_deg: 0.0, max_time: start });
+    }
 
-        match (&mut current, visible) {
-            (None, true) => {
+    let mut t = start + step;
+    while t <= end {
+        let (visible, elevation) = above(sat, station, t, min_elevation_deg)?;
+        if visible != prev_visible {
+            if visible {
                 current = Some(Pass {
-                    rise: t,
+                    rise: refine(sat, station, prev, t, min_elevation_deg)?,
                     set: t,
-                    max_elevation_deg: look.elevation_deg,
+                    max_elevation_deg: elevation,
                     max_time: t,
                 });
+            } else if let Some(mut pass) = current.take() {
+                pass.set = refine(sat, station, prev, t, min_elevation_deg)?;
+                passes.push(pass);
             }
-            (Some(pass), true) => {
+        }
+        if visible {
+            if let Some(pass) = current.as_mut() {
                 pass.set = t;
-                if look.elevation_deg > pass.max_elevation_deg {
-                    pass.max_elevation_deg = look.elevation_deg;
+                if elevation > pass.max_elevation_deg {
+                    pass.max_elevation_deg = elevation;
                     pass.max_time = t;
                 }
             }
-            (Some(_), false) => {
-                passes.push(current.take().expect("checked above"));
-            }
-            (None, false) => {}
         }
+        prev = t;
+        prev_visible = visible;
         t += step;
     }
     if let Some(pass) = current {

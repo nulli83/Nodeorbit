@@ -30,7 +30,7 @@ Commands:
     nodeorbit position FILE [--minutes N]       satellite positions in km
     nodeorbit passes FILE --station LAT,LON,ALT_M [--start "YYYY-MM-DD HH:MM:SS"] [--hours 24] [--step 30] [--min-elevation 0]
 
-Passes are sampled every 30 seconds by default, so rise and set times are accurate to that step. Predictions far from the element epoch get less accurate. Receiver and capture code come later.
+Passes are sampled every 30 seconds by default. Rise and set times are then refined to about one second. `tools/check_skyfield.py` compares the results with an independent calculation (needs `pip install skyfield`). Predictions far from the element epoch get less accurate. Receiver and capture code come later.
 
 ## License
 
