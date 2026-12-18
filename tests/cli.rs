@@ -142,3 +142,29 @@ fn passes_rejects_bad_start_time() {
         .expect("run binary");
     assert!(!out.status.success());
 }
+
+#[test]
+fn doppler_prints_signed_shift() {
+    let path = write_temp("doppler.tle", ISS);
+    let out = Command::new(BIN)
+        .args([
+            "doppler",
+            path.to_str().unwrap(),
+            "--station",
+            "59.33,18.07,30",
+            "--freq-mhz",
+            "145.8",
+            "--start",
+            "2008-09-21 12:00:00",
+            "--hours",
+            "2",
+            "--every",
+            "60",
+        ])
+        .output()
+        .expect("run binary");
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("shift"));
+    assert!(stdout.contains("Hz"));
+}

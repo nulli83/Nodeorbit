@@ -51,6 +51,26 @@ enum Command {
         #[arg(long, default_value_t = 0.0)]
         min_elevation: f64,
     },
+    /// Print the Doppler shift of each satellite's passes at a given frequency.
+    Doppler {
+        /// Path to a file with element sets.
+        path: String,
+        /// LAT,LON,ALT_M of the station.
+        #[arg(long)]
+        station: String,
+        /// Transmit frequency in MHz.
+        #[arg(long)]
+        freq_mhz: f64,
+        /// Start time in UTC, as "YYYY-MM-DD HH:MM:SS". Defaults to now.
+        #[arg(long)]
+        start: Option<String>,
+        /// Length of the search window in hours.
+        #[arg(long, default_value_t = 24.0)]
+        hours: f64,
+        /// Seconds between printed samples.
+        #[arg(long, default_value_t = 10)]
+        every: i64,
+    },
     /// Print each satellite's position in km, a given number of minutes after its epoch.
     Position {
         /// Path to a file with two-line or three-line element sets.
@@ -66,6 +86,9 @@ fn main() -> ExitCode {
     match cli.command {
         Command::Tle { path, summary } => run_tle(&path, summary),
         Command::Station { location } => run_station(&location),
+        Command::Doppler { path, station, freq_mhz, start, hours, every } => {
+            run_doppler(&path, &station, freq_mhz, start.as_deref(), hours, every)
+        }
         Command::Passes { path, station, start, hours, step, min_elevation } => {
             run_passes(&path, &station, start.as_deref(), hours, step, min_elevation)
         }
@@ -279,5 +302,116 @@ fn run_passes(
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
+    }
+}
+
+fn run_doppler(
+    path: &str,
+    station_text: &str,
+    freq_mhz: f64,
+    start_text: Option<&str>,
+    hours: f64,
+    every: i64,
+) -> ExitCode {
+    let station = match station::parse(station_text) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("nodeorbit: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if freq_mhz.is_nan() || freq_mhz <= 0.0 || every <= 0 || hours.is_nan() || hours <= 0.0 {
+        eprintln!("nodeorbit: frequency, hours and --every must be positive");
+        return ExitCode::FAILURE;
+    }
+    let start = match resolve_start(start_text) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("nodeorbit: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let end = start + sgp4::chrono::Duration::seconds((hours * 3600.0) as i64);
+    let freq_hz = freq_mhz * 1.0e6;
+
+    let text = match fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("nodeorbit: cannot read {path}: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let mut failed = false;
+    for result in tle::parse_file(&text) {
+        let t = match result {
+            Ok(t) => t,
+            Err(e) => {
+                failed = true;
+                eprintln!("error: {e}");
+                continue;
+            }
+        };
+        let sat = match pass::Satellite::new(&t.name, &t.line1, &t.line2) {
+            Ok(s) => s,
+            Err(e) => {
+                failed = true;
+                eprintln!("error: {}: {e}", t.name);
+                continue;
+            }
+        };
+        let name = if t.name.is_empty() { "-" } else { &t.name };
+        let passes = match pass::find_passes(&sat, &station, start, end, 30, 0.0) {
+            Ok(p) => p,
+            Err(e) => {
+                failed = true;
+                eprintln!("error: {name}: {e}");
+                continue;
+            }
+        };
+        for p in passes {
+            let mut when = p.rise;
+            while when <= p.set {
+                let rate = match pass::range_rate_km_s(&sat, &station, when) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        failed = true;
+                        eprintln!("error: {name}: {e}");
+                        break;
+                    }
+                };
+                println!(
+                    "{:>6}  {:<24}  {}  shift {:+10.1} Hz  rate {:+7.3} km/s",
+                    t.catalog,
+                    name,
+                    when.format("%Y-%m-%d %H:%M:%S"),
+                    pass::doppler_shift_hz(freq_hz, rate),
+                    rate,
+                );
+                when += sgp4::chrono::Duration::seconds(every);
+            }
+        }
+    }
+
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn resolve_start(text: Option<&str>) -> Result<sgp4::chrono::NaiveDateTime, String> {
+    match text {
+        Some(text) => sgp4::chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S")
+            .map_err(|_| "start must look like \"YYYY-MM-DD HH:MM:SS\"".to_string()),
+        None => {
+            let secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            sgp4::chrono::DateTime::from_timestamp(secs, 0)
+                .map(|d| d.naive_utc())
+                .ok_or_else(|| "cannot read the system clock".to_string())
+        }
     }
 }

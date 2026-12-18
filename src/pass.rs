@@ -171,6 +171,24 @@ pub fn find_passes(
     Ok(passes)
 }
 
+/// Speed of light in km/s.
+pub const C_KM_S: f64 = 299_792.458;
+
+/// Rate of change of the slant range, in km/s. Positive means receding.
+/// Uses a one-second central difference in the Earth-fixed frame, so the
+/// station's own rotation is included.
+pub fn range_rate_km_s(sat: &Satellite, station: &Station, t: NaiveDateTime) -> Result<f64, String> {
+    let before = look(station, sat.ecef_km(t - Duration::seconds(1))?).range_km;
+    let after = look(station, sat.ecef_km(t + Duration::seconds(1))?).range_km;
+    Ok((after - before) / 2.0)
+}
+
+/// Received frequency shift in hertz for a transmitter at `freq_hz` whose
+/// range changes at `range_rate_km_s`. Negative when the satellite recedes.
+pub fn doppler_shift_hz(freq_hz: f64, range_rate_km_s: f64) -> f64 {
+    -freq_hz * range_rate_km_s / C_KM_S
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,6 +245,28 @@ mod tests {
             assert!(p.max_elevation_deg >= 0.0);
             assert!(p.max_time >= p.rise && p.max_time <= p.set);
         }
+    }
+
+    #[test]
+    fn doppler_sign_and_size() {
+        // 7 km/s receding at 437 MHz lowers the frequency by about 10.2 kHz.
+        let shift = doppler_shift_hz(437.0e6, 7.0);
+        assert!(shift < 0.0);
+        assert!((shift + 10_205.0).abs() < 10.0);
+        assert!(doppler_shift_hz(437.0e6, -7.0) > 0.0);
+    }
+
+    #[test]
+    fn iss_shift_goes_from_positive_to_negative_over_a_pass() {
+        let sat = Satellite::new(NAME, L1, L2).expect("valid");
+        let start = sat.elements.datetime;
+        let passes = find_passes(&sat, &station(), start, start + Duration::hours(24), 30, 0.0)
+            .expect("search");
+        let pass = passes.first().expect("a pass in a day");
+        let rise = range_rate_km_s(&sat, &station(), pass.rise).expect("rate");
+        let set = range_rate_km_s(&sat, &station(), pass.set).expect("rate");
+        assert!(rise < 0.0, "approaching at rise means range shrinking");
+        assert!(set > 0.0, "receding at set means range growing");
     }
 
     #[test]
