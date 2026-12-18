@@ -52,7 +52,7 @@ fn run_tle(path: &str, summary: bool) -> ExitCode {
                         "{:>6}  {:<24}  epoch {}  incl {:8.4}  ecc {:.7}  n {:.8}",
                         t.catalog,
                         if t.name.is_empty() { "-" } else { &t.name },
-                        format!("{}:{:012.8}", t.epoch_year, t.epoch_day),
+                        format_args!("{}:{:012.8}", t.epoch_year, t.epoch_day),
                         t.inclination_deg,
                         t.eccentricity,
                         t.mean_motion_rev_day,
