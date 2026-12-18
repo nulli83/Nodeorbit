@@ -1,3 +1,14 @@
+/// Like println!, but exits quietly when the reader has closed the pipe,
+/// for example after `nodeorbit passes ... | head`.
+macro_rules! say {
+    ($($arg:tt)*) => {{
+        use std::io::Write;
+        if writeln!(std::io::stdout(), $($arg)*).is_err() {
+            std::process::exit(0);
+        }
+    }};
+}
+
 mod orbit;
 mod iq;
 mod pass;
@@ -133,7 +144,7 @@ fn run_tle(path: &str, summary: bool) -> ExitCode {
             Ok(t) => {
                 ok += 1;
                 if !summary {
-                    println!(
+                    say!(
                         "{:>6}  {:<24}  epoch {}  incl {:8.4}  ecc {:.7}  n {:.8}",
                         t.catalog,
                         if t.name.is_empty() { "-" } else { &t.name },
@@ -153,7 +164,7 @@ fn run_tle(path: &str, summary: bool) -> ExitCode {
         }
     }
 
-    println!("valid: {ok}  invalid: {bad}");
+    say!("valid: {ok}  invalid: {bad}");
 
     if bad > 0 {
         ExitCode::FAILURE
@@ -177,7 +188,7 @@ fn run_position(path: &str, minutes: f64) -> ExitCode {
             Ok(t) => match orbit::position_km(&t.name, &t.line1, &t.line2, minutes) {
                 Ok(pos) => {
                     let r = orbit::radius_km(pos);
-                    println!(
+                    say!(
                         "{:>6}  {:<24}  x {:10.1}  y {:10.1}  z {:10.1}  alt {:8.1} km",
                         t.catalog,
                         if t.name.is_empty() { "-" } else { &t.name },
@@ -210,7 +221,7 @@ fn run_station(location: &str) -> ExitCode {
     match station::parse(location) {
         Ok(s) => {
             let p = s.ecef_km();
-            println!(
+            say!(
                 "lat {:.4}  lon {:.4}  alt {:.3} km  ecef x {:.3}  y {:.3}  z {:.3} km",
                 s.latitude_deg, s.longitude_deg, s.altitude_km, p[0], p[1], p[2]
             );
@@ -306,10 +317,10 @@ fn run_passes(
         match pass::find_passes(&sat, &station, start, end, step, min_elevation) {
             Ok(passes) => {
                 if passes.is_empty() {
-                    println!("{:>6}  {:<24}  no passes", t.catalog, name);
+                    say!("{:>6}  {:<24}  no passes", t.catalog, name);
                 }
                 for p in passes {
-                    println!(
+                    say!(
                         "{:>6}  {:<24}  rise {}  set {}  max {:5.1} deg at {}",
                         t.catalog,
                         name,
@@ -415,7 +426,7 @@ fn run_doppler(
                         break;
                     }
                 };
-                println!(
+                say!(
                     "{:>6}  {:<24}  {}  shift {:+10.1} Hz  rate {:+7.3} km/s",
                     t.catalog,
                     name,
@@ -476,7 +487,7 @@ fn run_iq(path: &str, rate: f64, block: usize, format: &str) -> ExitCode {
     };
     let result = iq::for_each_block(std::io::BufReader::new(file), format, block, |index, samples| {
         let f = iq::peak_frequency_hz(samples, rate)?;
-        println!("block {index:6}  peak {f:+12.1} Hz");
+        say!("block {index:6}  peak {f:+12.1} Hz");
         Ok(())
     });
     match result {
