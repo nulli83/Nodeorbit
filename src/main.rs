@@ -1,4 +1,5 @@
 mod orbit;
+mod station;
 mod tle;
 
 use clap::{Parser, Subcommand};
@@ -24,6 +25,11 @@ enum Command {
         #[arg(long)]
         summary: bool,
     },
+    /// Check a station location and print its Earth-centred position.
+    Station {
+        /// LAT,LON,ALT_M, for example 59.33,18.07,30
+        location: String,
+    },
     /// Print each satellite's position in km, a given number of minutes after its epoch.
     Position {
         /// Path to a file with two-line or three-line element sets.
@@ -38,6 +44,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Command::Tle { path, summary } => run_tle(&path, summary),
+        Command::Station { location } => run_station(&location),
         Command::Position { path, minutes } => run_position(&path, minutes),
     }
 }
@@ -130,5 +137,22 @@ fn run_position(path: &str, minutes: f64) -> ExitCode {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
+    }
+}
+
+fn run_station(location: &str) -> ExitCode {
+    match station::parse(location) {
+        Ok(s) => {
+            let p = s.ecef_km();
+            println!(
+                "lat {:.4}  lon {:.4}  alt {:.3} km  ecef x {:.3}  y {:.3}  z {:.3} km",
+                s.latitude_deg, s.longitude_deg, s.altitude_km, p[0], p[1], p[2]
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("nodeorbit: {e}");
+            ExitCode::FAILURE
+        }
     }
 }

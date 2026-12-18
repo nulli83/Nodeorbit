@@ -84,3 +84,22 @@ fn position_prints_altitude_for_iss() {
     assert!(stdout.contains("ISS (ZARYA)"));
     assert!(stdout.contains("km"));
 }
+
+#[test]
+fn station_prints_position() {
+    let out = Command::new(BIN)
+        .args(["station", "59.33,18.07,30"])
+        .output()
+        .expect("run binary");
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("ecef"));
+}
+
+#[test]
+fn station_rejects_bad_latitude() {
+    let out = Command::new(BIN)
+        .args(["station", "95,0,0"])
+        .output()
+        .expect("run binary");
+    assert!(!out.status.success());
+}
