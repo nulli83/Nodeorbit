@@ -155,7 +155,7 @@ fn doppler_prints_signed_shift() {
             "--freq-mhz",
             "145.8",
             "--start",
-            "2008-09-21 12:00:00",
+            "2008-09-21 17:00:00",
             "--hours",
             "2",
             "--every",
