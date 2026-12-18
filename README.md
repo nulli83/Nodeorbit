@@ -19,7 +19,11 @@ Planning. See PLAN.md for the one-year schedule.
 
 ## Build
 
-Not yet. First milestone is a working receiver on one bench.
+    cargo build --release
+    cargo test
+    ./target/release/nodeorbit tle path/to/elements.tle
+
+The `tle` command lists satellites in an element file and checks each line. Receiver and capture code come later.
 
 ## License
 
