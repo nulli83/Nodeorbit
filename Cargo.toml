@@ -1,0 +1,13 @@
+[package]
+name = "nodeorbit"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Open-source ground station network tools"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+
+[profile.release]
+lto = true
+strip = true
