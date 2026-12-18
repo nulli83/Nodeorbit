@@ -31,8 +31,9 @@ pub fn read_cf32(bytes: &[u8]) -> Result<Vec<Complex>, String> {
     if !bytes.len().is_multiple_of(8) {
         return Err("file length is not a multiple of 8 bytes".to_string());
     }
-    Ok(bytes
-        .chunks_exact(8)
+    let (pairs, _) = bytes.as_chunks::<8>();
+    Ok(pairs
+        .iter()
         .map(|c| {
             let re = f32::from_le_bytes([c[0], c[1], c[2], c[3]]) as f64;
             let im = f32::from_le_bytes([c[4], c[5], c[6], c[7]]) as f64;
@@ -48,8 +49,9 @@ pub fn read_u8(bytes: &[u8]) -> Result<Vec<Complex>, String> {
         return Err("file length is not a multiple of 2 bytes".to_string());
     }
     let scale = |b: u8| (f64::from(b) - 127.5) / 127.5;
-    Ok(bytes
-        .chunks_exact(2)
+    let (pairs, _) = bytes.as_chunks::<2>();
+    Ok(pairs
+        .iter()
         .map(|c| Complex { re: scale(c[0]), im: scale(c[1]) })
         .collect())
 }
