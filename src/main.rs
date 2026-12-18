@@ -1,4 +1,5 @@
 mod orbit;
+mod iq;
 mod pass;
 mod station;
 mod tle;
@@ -74,6 +75,17 @@ enum Command {
         #[arg(long, default_value_t = 10)]
         every: i64,
     },
+    /// Find the strongest frequency in each block of a recorded IQ file (cf32).
+    Iq {
+        /// Path to a .cf32 or .fc32 file.
+        path: String,
+        /// Sample rate in samples per second.
+        #[arg(long)]
+        rate: f64,
+        /// Samples per block. Must be a power of two.
+        #[arg(long, default_value_t = 4096)]
+        block: usize,
+    },
     /// Print each satellite's position in km, a given number of minutes after its epoch.
     Position {
         /// Path to a file with two-line or three-line element sets.
@@ -89,6 +101,7 @@ fn main() -> ExitCode {
     match cli.command {
         Command::Tle { path, summary } => run_tle(&path, summary),
         Command::Station { location } => run_station(&location),
+        Command::Iq { path, rate, block } => run_iq(&path, rate, block),
         Command::Doppler { path, station, freq_mhz, start, hours, every } => {
             run_doppler(&path, &station, freq_mhz, start.as_deref(), hours, every)
         }
@@ -424,4 +437,39 @@ fn resolve_start(text: Option<&str>) -> Result<sgp4::chrono::NaiveDateTime, Stri
                 .ok_or_else(|| "cannot read the system clock".to_string())
         }
     }
+}
+
+fn run_iq(path: &str, rate: f64, block: usize) -> ExitCode {
+    if rate.is_nan() || rate <= 0.0 {
+        eprintln!("nodeorbit: --rate must be positive");
+        return ExitCode::FAILURE;
+    }
+    if block == 0 || !block.is_power_of_two() {
+        eprintln!("nodeorbit: --block must be a power of two");
+        return ExitCode::FAILURE;
+    }
+    let bytes = match fs::read(path) {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("nodeorbit: cannot read {path}: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let samples = match iq::read_cf32(&bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("nodeorbit: {path}: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    for (index, chunk) in samples.chunks_exact(block).enumerate() {
+        match iq::peak_frequency_hz(chunk, rate) {
+            Ok(f) => println!("block {index:6}  peak {f:+12.1} Hz"),
+            Err(e) => {
+                eprintln!("nodeorbit: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    ExitCode::SUCCESS
 }

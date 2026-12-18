@@ -190,3 +190,24 @@ fn passes_only_filters_by_name() {
     assert!(out.status.success());
     assert!(String::from_utf8_lossy(&out.stdout).trim().is_empty());
 }
+
+#[test]
+fn iq_reports_tone_frequency() {
+    let rate = 48_000.0_f64;
+    let mut bytes = Vec::new();
+    for i in 0..8192 {
+        let phase = 2.0 * std::f64::consts::PI * 1234.5 * i as f64 / rate;
+        bytes.extend_from_slice(&(phase.cos() as f32).to_le_bytes());
+        bytes.extend_from_slice(&(phase.sin() as f32).to_le_bytes());
+    }
+    let path = write_temp("tone.cf32", "");
+    fs::write(&path, &bytes).expect("write iq");
+    let out = Command::new(BIN)
+        .args(["iq", path.to_str().unwrap(), "--rate", "48000", "--block", "4096"])
+        .output()
+        .expect("run binary");
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("peak"));
+    assert!(stdout.contains("+1230.5 Hz") || stdout.contains("+1242.2 Hz"));
+}
