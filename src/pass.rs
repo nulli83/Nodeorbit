@@ -1,0 +1,203 @@
+use crate::station::Station;
+use sgp4::chrono::{Duration, NaiveDateTime};
+use sgp4::{Constants, Elements};
+
+/// A satellite ready to propagate: its elements and the built propagator.
+pub struct Satellite {
+    elements: Elements,
+    constants: Constants,
+}
+
+/// One pass of a satellite over a station, with times sampled at the search step.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pass {
+    pub rise: NaiveDateTime,
+    pub set: NaiveDateTime,
+    pub max_elevation_deg: f64,
+    pub max_time: NaiveDateTime,
+}
+
+/// Look angles from a station to a satellite.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Look {
+    pub elevation_deg: f64,
+    pub range_km: f64,
+}
+
+impl Satellite {
+    pub fn new(name: &str, line1: &str, line2: &str) -> Result<Self, String> {
+        let elements = Elements::from_tle(Some(name.to_string()), line1.as_bytes(), line2.as_bytes())
+            .map_err(|e| format!("cannot read elements: {e}"))?;
+        let constants = Constants::from_elements(&elements)
+            .map_err(|e| format!("cannot build propagator: {e}"))?;
+        Ok(Satellite {
+            elements,
+            constants,
+        })
+    }
+
+    /// Earth-fixed position in kilometres at the given UTC time.
+    pub fn ecef_km(&self, t: NaiveDateTime) -> Result<[f64; 3], String> {
+        let minutes = self
+            .elements
+            .datetime_to_minutes_since_epoch(&t)
+            .map_err(|e| format!("time out of range: {e}"))?;
+        let prediction = self
+            .constants
+            .propagate(minutes)
+            .map_err(|e| format!("cannot propagate: {e}"))?;
+        Ok(teme_to_ecef(prediction.position, gmst_deg(t)))
+    }
+}
+
+/// Greenwich mean sidereal time in degrees, from the IAU 1982 formula.
+/// Accurate to well under a second of time, which is plenty for pass times.
+pub fn gmst_deg(t: NaiveDateTime) -> f64 {
+    let j2000 = NaiveDateTime::parse_from_str("2000-01-01 12:00:00", "%Y-%m-%d %H:%M:%S")
+        .expect("constant date");
+    let days = (t - j2000).num_milliseconds() as f64 / 86_400_000.0;
+    (280.460_618_37 + 360.985_647_366_29 * days).rem_euclid(360.0)
+}
+
+/// Rotates a position from the TEME frame to Earth-fixed coordinates.
+pub fn teme_to_ecef(p: [f64; 3], gmst_degrees: f64) -> [f64; 3] {
+    let theta = gmst_degrees.to_radians();
+    let (s, c) = theta.sin_cos();
+    [p[0] * c + p[1] * s, -p[0] * s + p[1] * c, p[2]]
+}
+
+/// Elevation above the local horizon and slant range from a station.
+pub fn look(station: &Station, sat_ecef: [f64; 3]) -> Look {
+    let lat = station.latitude_deg.to_radians();
+    let lon = station.longitude_deg.to_radians();
+    let s = station.ecef_km();
+    let d = [sat_ecef[0] - s[0], sat_ecef[1] - s[1], sat_ecef[2] - s[2]];
+
+    // Topocentric east, north, up components.
+    let east = -lon.sin() * d[0] + lon.cos() * d[1];
+    let north = -lat.sin() * lon.cos() * d[0] - lat.sin() * lon.sin() * d[1] + lat.cos() * d[2];
+    let up = lat.cos() * lon.cos() * d[0] + lat.cos() * lon.sin() * d[1] + lat.sin() * d[2];
+
+    let horizontal = (east * east + north * north).sqrt();
+    Look {
+        elevation_deg: up.atan2(horizontal).to_degrees(),
+        range_km: (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt(),
+    }
+}
+
+/// Finds passes above `min_elevation_deg` between `start` and `end`, sampled
+/// every `step_seconds`. Rise and set times are accurate to one step.
+pub fn find_passes(
+    sat: &Satellite,
+    station: &Station,
+    start: NaiveDateTime,
+    end: NaiveDateTime,
+    step_seconds: i64,
+    min_elevation_deg: f64,
+) -> Result<Vec<Pass>, String> {
+    if step_seconds <= 0 {
+        return Err("step must be positive".to_string());
+    }
+    let step = Duration::seconds(step_seconds);
+    let mut passes = Vec::new();
+    let mut current: Option<Pass> = None;
+
+    let mut t = start;
+    while t <= end {
+        let look = look(station, sat.ecef_km(t)?);
+        let visible = look.elevation_deg >= min_elevation_deg;
+
+        match (&mut current, visible) {
+            (None, true) => {
+                current = Some(Pass {
+                    rise: t,
+                    set: t,
+                    max_elevation_deg: look.elevation_deg,
+                    max_time: t,
+                });
+            }
+            (Some(pass), true) => {
+                pass.set = t;
+                if look.elevation_deg > pass.max_elevation_deg {
+                    pass.max_elevation_deg = look.elevation_deg;
+                    pass.max_time = t;
+                }
+            }
+            (Some(_), false) => {
+                passes.push(current.take().expect("checked above"));
+            }
+            (None, false) => {}
+        }
+        t += step;
+    }
+    if let Some(pass) = current {
+        passes.push(pass);
+    }
+    Ok(passes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NAME: &str = "ISS (ZARYA)";
+    const L1: &str = "1 25544U 98067A   08264.51782528 -.00002182  00000-0 -11606-4 0  2927";
+    const L2: &str = "2 25544  51.6416 247.4627 0006703 130.5360 325.0288 15.72125391563537";
+
+    fn station() -> Station {
+        Station { latitude_deg: 59.33, longitude_deg: 18.07, altitude_km: 0.03 }
+    }
+
+    #[test]
+    fn gmst_at_j2000_noon_matches_constant() {
+        let t = NaiveDateTime::parse_from_str("2000-01-01 12:00:00", "%Y-%m-%d %H:%M:%S").unwrap();
+        assert!((gmst_deg(t) - 280.460_618_37).abs() < 1e-6);
+    }
+
+    #[test]
+    fn teme_rotation_keeps_length() {
+        let p = [4000.0, -1000.0, 5000.0];
+        let e = teme_to_ecef(p, 123.4);
+        let norm = |v: [f64; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        assert!((norm(p) - norm(e)).abs() < 1e-9);
+        assert!((p[2] - e[2]).abs() < 1e-12);
+    }
+
+    #[test]
+    fn satellite_straight_overhead_is_at_zenith() {
+        let s = Station { latitude_deg: 0.0, longitude_deg: 0.0, altitude_km: 0.0 };
+        let p = s.ecef_km();
+        let look = look(&s, [p[0] + 400.0, p[1], p[2]]);
+        assert!((look.elevation_deg - 90.0).abs() < 1e-9);
+        assert!((look.range_km - 400.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn satellite_on_horizon_has_zero_elevation() {
+        let s = Station { latitude_deg: 0.0, longitude_deg: 0.0, altitude_km: 0.0 };
+        let p = s.ecef_km();
+        let look = look(&s, [p[0], p[1], p[2] + 400.0]);
+        assert!(look.elevation_deg.abs() < 1e-9);
+    }
+
+    #[test]
+    fn iss_has_passes_over_a_day() {
+        let sat = Satellite::new(NAME, L1, L2).expect("valid");
+        let start = sat.elements.datetime;
+        let end = start + Duration::hours(24);
+        let passes = find_passes(&sat, &station(), start, end, 30, 0.0).expect("search");
+        assert!(!passes.is_empty(), "expected at least one pass in a day");
+        for p in &passes {
+            assert!(p.rise <= p.set);
+            assert!(p.max_elevation_deg >= 0.0);
+            assert!(p.max_time >= p.rise && p.max_time <= p.set);
+        }
+    }
+
+    #[test]
+    fn bad_step_is_rejected() {
+        let sat = Satellite::new(NAME, L1, L2).expect("valid");
+        let t = sat.elements.datetime;
+        assert!(find_passes(&sat, &station(), t, t, 0, 0.0).is_err());
+    }
+}

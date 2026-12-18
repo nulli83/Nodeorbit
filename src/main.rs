@@ -1,4 +1,5 @@
 mod orbit;
+mod pass;
 mod station;
 mod tle;
 
@@ -30,6 +31,26 @@ enum Command {
         /// LAT,LON,ALT_M, for example 59.33,18.07,30
         location: String,
     },
+    /// List passes of each satellite over a station.
+    Passes {
+        /// Path to a file with element sets.
+        path: String,
+        /// LAT,LON,ALT_M of the station.
+        #[arg(long)]
+        station: String,
+        /// Start time in UTC, as "YYYY-MM-DD HH:MM:SS". Defaults to now.
+        #[arg(long)]
+        start: Option<String>,
+        /// Length of the search window in hours.
+        #[arg(long, default_value_t = 24.0)]
+        hours: f64,
+        /// Sampling step in seconds.
+        #[arg(long, default_value_t = 30)]
+        step: i64,
+        /// Minimum elevation in degrees.
+        #[arg(long, default_value_t = 0.0)]
+        min_elevation: f64,
+    },
     /// Print each satellite's position in km, a given number of minutes after its epoch.
     Position {
         /// Path to a file with two-line or three-line element sets.
@@ -45,6 +66,9 @@ fn main() -> ExitCode {
     match cli.command {
         Command::Tle { path, summary } => run_tle(&path, summary),
         Command::Station { location } => run_station(&location),
+        Command::Passes { path, station, start, hours, step, min_elevation } => {
+            run_passes(&path, &station, start.as_deref(), hours, step, min_elevation)
+        }
         Command::Position { path, minutes } => run_position(&path, minutes),
     }
 }
@@ -154,5 +178,106 @@ fn run_station(location: &str) -> ExitCode {
             eprintln!("nodeorbit: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+fn run_passes(
+    path: &str,
+    station_text: &str,
+    start_text: Option<&str>,
+    hours: f64,
+    step: i64,
+    min_elevation: f64,
+) -> ExitCode {
+    let station = match station::parse(station_text) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("nodeorbit: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let start = match start_text {
+        Some(text) => match sgp4::chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S") {
+            Ok(t) => t,
+            Err(_) => {
+                eprintln!("nodeorbit: start must look like \"YYYY-MM-DD HH:MM:SS\"");
+                return ExitCode::FAILURE;
+            }
+        },
+        None => {
+            let secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            match sgp4::chrono::DateTime::from_timestamp(secs, 0) {
+                Some(d) => d.naive_utc(),
+                None => {
+                    eprintln!("nodeorbit: cannot read the system clock");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+    };
+    if hours.is_nan() || hours <= 0.0 {
+        eprintln!("nodeorbit: --hours must be positive");
+        return ExitCode::FAILURE;
+    }
+    let end = start + sgp4::chrono::Duration::seconds((hours * 3600.0) as i64);
+
+    let text = match fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("nodeorbit: cannot read {path}: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let mut failed = false;
+    for result in tle::parse_file(&text) {
+        let t = match result {
+            Ok(t) => t,
+            Err(e) => {
+                failed = true;
+                eprintln!("error: {e}");
+                continue;
+            }
+        };
+        let sat = match pass::Satellite::new(&t.name, &t.line1, &t.line2) {
+            Ok(s) => s,
+            Err(e) => {
+                failed = true;
+                eprintln!("error: {}: {e}", t.name);
+                continue;
+            }
+        };
+        let name = if t.name.is_empty() { "-" } else { &t.name };
+        match pass::find_passes(&sat, &station, start, end, step, min_elevation) {
+            Ok(passes) => {
+                if passes.is_empty() {
+                    println!("{:>6}  {:<24}  no passes", t.catalog, name);
+                }
+                for p in passes {
+                    println!(
+                        "{:>6}  {:<24}  rise {}  set {}  max {:5.1} deg at {}",
+                        t.catalog,
+                        name,
+                        p.rise.format("%Y-%m-%d %H:%M:%S"),
+                        p.set.format("%Y-%m-%d %H:%M:%S"),
+                        p.max_elevation_deg,
+                        p.max_time.format("%H:%M:%S"),
+                    );
+                }
+            }
+            Err(e) => {
+                failed = true;
+                eprintln!("error: {name}: {e}");
+            }
+        }
+    }
+
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
     }
 }

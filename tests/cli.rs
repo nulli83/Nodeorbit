@@ -103,3 +103,42 @@ fn station_rejects_bad_latitude() {
         .expect("run binary");
     assert!(!out.status.success());
 }
+
+#[test]
+fn passes_lists_iss_passes_for_a_day() {
+    let path = write_temp("passes.tle", ISS);
+    let out = Command::new(BIN)
+        .args([
+            "passes",
+            path.to_str().unwrap(),
+            "--station",
+            "59.33,18.07,30",
+            "--start",
+            "2008-09-21 12:00:00",
+            "--hours",
+            "24",
+        ])
+        .output()
+        .expect("run binary");
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("rise"));
+    assert!(stdout.contains("ISS (ZARYA)"));
+}
+
+#[test]
+fn passes_rejects_bad_start_time() {
+    let path = write_temp("passes-bad.tle", ISS);
+    let out = Command::new(BIN)
+        .args([
+            "passes",
+            path.to_str().unwrap(),
+            "--station",
+            "59.33,18.07,30",
+            "--start",
+            "yesterday",
+        ])
+        .output()
+        .expect("run binary");
+    assert!(!out.status.success());
+}
