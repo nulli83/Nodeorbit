@@ -36,6 +36,9 @@ pub fn parse(text: &str) -> Result<Station, String> {
     let latitude_deg: f64 = parts[0].parse().map_err(|_| "bad latitude".to_string())?;
     let longitude_deg: f64 = parts[1].parse().map_err(|_| "bad longitude".to_string())?;
     let altitude_m: f64 = parts[2].parse().map_err(|_| "bad altitude".to_string())?;
+    if !altitude_m.is_finite() {
+        return Err("altitude must be a finite number".to_string());
+    }
     if !(-90.0..=90.0).contains(&latitude_deg) {
         return Err("latitude must be between -90 and 90".to_string());
     }
@@ -87,6 +90,12 @@ mod tests {
         assert_eq!(s.latitude_deg, 59.33);
         assert_eq!(s.longitude_deg, 18.07);
         assert!((s.altitude_km - 0.03).abs() < 1e-12);
+    }
+
+    #[test]
+    fn rejects_non_finite_altitude() {
+        assert!(parse("59.33,18.07,nan").is_err());
+        assert!(parse("59.33,18.07,inf").is_err());
     }
 
     #[test]

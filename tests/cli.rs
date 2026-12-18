@@ -211,3 +211,24 @@ fn iq_reports_tone_frequency() {
     assert!(stdout.contains("peak"));
     assert!(stdout.contains("+1230.5 Hz") || stdout.contains("+1242.2 Hz"));
 }
+
+#[test]
+fn passes_rejects_huge_window_without_panicking() {
+    let path = write_temp("huge.tle", ISS);
+    let out = Command::new(BIN)
+        .args([
+            "passes",
+            path.to_str().unwrap(),
+            "--station",
+            "59.33,18.07,30",
+            "--start",
+            "2008-09-21 12:00:00",
+            "--hours",
+            "1e15",
+        ])
+        .output()
+        .expect("run binary");
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("too large"), "stderr was: {stderr}");
+}

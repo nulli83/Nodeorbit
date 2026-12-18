@@ -261,11 +261,14 @@ fn run_passes(
             }
         }
     };
-    if hours.is_nan() || hours <= 0.0 {
-        eprintln!("nodeorbit: --hours must be positive");
-        return ExitCode::FAILURE;
-    }
-    let end = start + sgp4::chrono::Duration::seconds((hours * 3600.0) as i64);
+
+    let end = match window_end(start, hours) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("nodeorbit: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
 
     let text = match fs::read_to_string(path) {
         Ok(t) => t,
@@ -346,8 +349,8 @@ fn run_doppler(
             return ExitCode::FAILURE;
         }
     };
-    if freq_mhz.is_nan() || freq_mhz <= 0.0 || every <= 0 || hours.is_nan() || hours <= 0.0 {
-        eprintln!("nodeorbit: frequency, hours and --every must be positive");
+    if freq_mhz.is_nan() || freq_mhz <= 0.0 || every <= 0 {
+        eprintln!("nodeorbit: frequency and --every must be positive");
         return ExitCode::FAILURE;
     }
     let start = match resolve_start(start_text) {
@@ -357,7 +360,13 @@ fn run_doppler(
             return ExitCode::FAILURE;
         }
     };
-    let end = start + sgp4::chrono::Duration::seconds((hours * 3600.0) as i64);
+    let end = match window_end(start, hours) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("nodeorbit: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     let freq_hz = freq_mhz * 1.0e6;
 
     let text = match fs::read_to_string(path) {
@@ -480,4 +489,15 @@ fn run_iq(path: &str, rate: f64, block: usize, format: &str) -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+/// Adds `hours` to `start`, refusing windows that overflow the calendar.
+fn window_end(start: sgp4::chrono::NaiveDateTime, hours: f64) -> Result<sgp4::chrono::NaiveDateTime, String> {
+    if !hours.is_finite() || hours <= 0.0 {
+        return Err("--hours must be a positive number".to_string());
+    }
+    let seconds = (hours * 3600.0) as i64;
+    sgp4::chrono::Duration::try_seconds(seconds)
+        .and_then(|d| start.checked_add_signed(d))
+        .ok_or_else(|| "--hours is too large".to_string())
 }

@@ -131,9 +131,14 @@ pub fn find_passes(
     let mut current: Option<Pass> = None;
 
     let mut prev = start;
-    let (mut prev_visible, _) = above(sat, station, start, min_elevation_deg)?;
+    let (mut prev_visible, start_elevation) = above(sat, station, start, min_elevation_deg)?;
     if prev_visible {
-        current = Some(Pass { rise: start, set: start, max_elevation_deg: 0.0, max_time: start });
+        current = Some(Pass {
+            rise: start,
+            set: start,
+            max_elevation_deg: start_elevation,
+            max_time: start,
+        });
     }
 
     let mut t = start + step;
@@ -267,6 +272,28 @@ mod tests {
         let set = range_rate_km_s(&sat, &station(), pass.set).expect("rate");
         assert!(rise < 0.0, "approaching at rise means range shrinking");
         assert!(set > 0.0, "receding at set means range growing");
+    }
+
+    #[test]
+    fn pass_already_in_progress_counts_its_starting_elevation() {
+        let sat = Satellite::new(NAME, L1, L2).expect("valid");
+        let st = station();
+        let mut t = NaiveDateTime::parse_from_str("2008-09-21 17:00:00", "%Y-%m-%d %H:%M:%S").unwrap();
+        let mut found = None;
+        for _ in 0..60 {
+            let (visible, elevation) = above(&sat, &st, t, 0.0).expect("propagates");
+            if visible {
+                found = Some((t, elevation));
+                break;
+            }
+            t += Duration::seconds(30);
+        }
+        let (start, start_elevation) = found.expect("ISS is up somewhere in the first 30 minutes");
+        let passes = find_passes(&sat, &st, start, start + Duration::minutes(15), 30, 0.0)
+            .expect("search");
+        let first = passes.first().expect("a pass in progress");
+        assert_eq!(first.rise, start);
+        assert!(first.max_elevation_deg >= start_elevation);
     }
 
     #[test]
